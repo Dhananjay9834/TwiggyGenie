@@ -1,0 +1,30 @@
+function errorHandler(error, req, res, next) {
+  if (res.headersSent) {
+    return next(error);
+  }
+
+  const duplicateEmail = error.code === 11000 && error.keyPattern?.email;
+  const statusCode = duplicateEmail
+    ? 409
+    : Number.isInteger(error.statusCode)
+      ? error.statusCode
+      : 500;
+  const message = duplicateEmail
+    ? 'An account with this email already exists'
+    : statusCode >= 500
+      ? 'An unexpected server error occurred'
+      : error.message;
+
+  if (statusCode >= 500) {
+    console.error(error);
+  }
+
+  return res.status(statusCode).json({
+    success: false,
+    error: {
+      message,
+    },
+  });
+}
+
+module.exports = errorHandler;
