@@ -2,6 +2,7 @@ const Cart = require('../models/Cart');
 const Dish = require('../models/Dish');
 const Restaurant = require('../models/Restaurant');
 const AppError = require('../utils/AppError');
+const { assertDishCompatibleWithProfile } = require('./dietary.service');
 
 const restaurantFields = 'externalId name city cuisine isOpen';
 const dishFields = 'externalId name price vegType jainFriendly spiceLevel allergens prepMinutes rating';
@@ -84,6 +85,20 @@ async function getCart(userId) {
   return serializeCart(cart);
 }
 
+async function getValidatedCart(userId, profile) {
+  const cart = await getCart(userId);
+  if (!cart.restaurant || cart.items.length === 0) {
+    throw new AppError('The cart is empty', 400);
+  }
+  if (!cart.restaurant.isOpen) {
+    throw new AppError('Restaurant is closed and cannot accept orders', 409);
+  }
+  for (const item of cart.items) {
+    assertDishCompatibleWithProfile(item.dish, profile);
+  }
+  return cart;
+}
+
 async function findOpenRestaurant(dish) {
   const restaurant = await Restaurant.findById(dish.restaurant)
     .select('isOpen')
@@ -96,15 +111,18 @@ async function findOpenRestaurant(dish) {
   }
 }
 
-async function getAvailableDish(externalId) {
-  const dish = await Dish.findOne({ externalId }).select('_id restaurant price').lean();
+async function getAvailableDish(externalId, profile) {
+  const dish = await Dish.findOne({ externalId })
+    .select('_id restaurant price vegType jainFriendly allergens')
+    .lean();
   if (!dish) throw new AppError('Dish not found', 404);
+  if (profile) assertDishCompatibleWithProfile(dish, profile);
   await findOpenRestaurant(dish);
   return dish;
 }
 
-async function addCartItem(userId, { dishId, quantity }) {
-  const dish = await getAvailableDish(dishId);
+async function addCartItem(userId, { dishId, quantity }, profile) {
+  const dish = await getAvailableDish(dishId, profile);
   getLineTotalInPaise(dish.price, quantity);
   let cart = await Cart.findOne({ user: userId });
 
@@ -177,4 +195,10 @@ async function removeCartItem(userId, itemId) {
   return getCart(userId);
 }
 
-module.exports = { addCartItem, getCart, removeCartItem, updateCartItem };
+module.exports = {
+  addCartItem,
+  getCart,
+  getValidatedCart,
+  removeCartItem,
+  updateCartItem,
+};

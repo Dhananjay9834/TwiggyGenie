@@ -4,8 +4,12 @@
   "description": "Express and MongoDB API for Twiggy Genie",
   "main": "src/server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "nodemon src/server.js",
+    "start": "tsx src/server.js",
+    "dev": "tsx watch src/server.js",
+    "mcp": "tsx mcp/src/server.ts",
+    "mcp:dev": "tsx watch mcp/src/server.ts",
+    "mcp:typecheck": "tsc --project mcp/tsconfig.json --noEmit",
+    "mcp:build": "tsc --project mcp/tsconfig.json",
     "test": "vitest run",
     "validate:catalog": "node scripts/validate-catalog.js",
     "seed": "node scripts/seed-catalog.js"
@@ -16,6 +20,9 @@
   "type": "commonjs",
   "dependencies": {
     "@google/genai": "^3.12.0",
+    "@modelcontextprotocol/express": "^2.0.3",
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
@@ -27,7 +34,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^24.0.0",
     "nodemon": "^3.1.14",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

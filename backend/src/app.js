@@ -8,6 +8,7 @@ const notFound = require('./middleware/notFound');
 const apiRoutes = require('./routes/api.routes');
 
 const app = express();
+const mcpRouter = express.Router();
 
 app.disable('x-powered-by');
 app.use(helmet());
@@ -40,7 +41,10 @@ app.use(
 );
 
 app.use('/api', apiRoutes);
+app.use(mcpRouter);
 app.use(notFound);
 app.use(errorHandler);
+
+Object.defineProperty(app, 'mcpRouter', { value: mcpRouter });
 
 module.exports = app;

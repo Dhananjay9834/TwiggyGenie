@@ -15,6 +15,7 @@ const envSchema = z.object({
     .regex(/^[1-9]\d*(s|m|h|d)$/, 'JWT_EXPIRES_IN must be a positive s/m/h/d duration')
     .default('1h'),
   BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(14).default(12),
+  ORDER_STATUS_DELAY_MS: z.coerce.number().int().min(1).max(3600000).default(60000),
   ENABLE_EVAL_TOKEN: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
 });
 
@@ -35,5 +36,6 @@ module.exports = Object.freeze({
   jwtSecret: result.data.JWT_SECRET,
   jwtExpiresIn: result.data.JWT_EXPIRES_IN,
   bcryptRounds: result.data.BCRYPT_ROUNDS,
+  orderStatusDelayMs: result.data.ORDER_STATUS_DELAY_MS,
   enableEvalToken: result.data.ENABLE_EVAL_TOKEN,
 });

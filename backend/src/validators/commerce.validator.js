@@ -56,9 +56,21 @@ const updateCartItemSchema = z
   })
   .strict();
 
+const createOrderSchema = z
+  .object({
+    deliveryAddress: z.string().trim().min(1).max(500),
+  })
+  .strict();
+
+const orderParamsSchema = z.object({
+  id: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid order ID'),
+});
+
 module.exports = {
   addCartItemSchema,
   cartItemParamsSchema,
+  createOrderSchema,
+  orderParamsSchema,
   restaurantParamsSchema,
   restaurantSearchSchema,
   updateCartItemSchema,

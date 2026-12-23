@@ -38,9 +38,17 @@ function createRestaurantFilter(filters) {
 
 function createDishFilter(restaurantIds, filters) {
   const query = { restaurant: { $in: restaurantIds } };
-  if (filters.vegetarian === true) query.vegType = 'veg';
+  if (filters.diet === 'veg' || filters.vegetarian === true) query.vegType = 'veg';
+  if (filters.diet === 'jain') {
+    query.vegType = 'veg';
+    query.jainFriendly = true;
+  }
+  if (filters.diet === 'eggetarian') query.vegType = { $in: ['veg', 'egg'] };
   if (filters.budget !== undefined) query.price = { $lte: filters.budget };
   if (filters.spiceLevel !== undefined) query.spiceLevel = filters.spiceLevel;
+  if (filters.allergens?.length) {
+    query.allergens = { $nin: filters.allergens.map((allergen) => allergen.toLowerCase()) };
+  }
   return query;
 }
 
