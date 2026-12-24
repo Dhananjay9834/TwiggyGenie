@@ -47,12 +47,14 @@ const addCartItemSchema = z
   .object({
     dishId: z.string().trim().min(1).max(64),
     quantity: z.number().int().positive().refine(Number.isSafeInteger),
+    budgetLimit: z.number().finite().min(0).max(1000000).optional(),
   })
   .strict();
 
 const updateCartItemSchema = z
   .object({
     quantity: z.number().int().positive().refine(Number.isSafeInteger),
+    budgetLimit: z.number().finite().min(0).max(1000000).optional(),
   })
   .strict();
 

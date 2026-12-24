@@ -41,7 +41,16 @@ async function signup(overrides = {}) {
     body: JSON.stringify(input),
   });
 
-  return { input, response, body: await response.json() }
+  const body = await response.json()
+  const token = tokenFromCookie(response.headers.get('set-cookie'))
+  return { input, response, body, token }
+}
+
+function tokenFromCookie(setCookie) {
+  const firstPart = setCookie?.split(';', 1)[0] || ''
+  return firstPart.startsWith('twiggy_access=')
+    ? decodeURIComponent(firstPart.slice('twiggy_access='.length))
+    : null
 }
 
 async function fetchMe(token, query = '') {
@@ -74,8 +83,8 @@ describe('authentication and profiles', () => {
     }
   })
 
-  it('signs up with a bcrypt hash, returns a JWT, and rejects duplicate email', async () => {
-    const { input, response, body } = await signup({ email: uniqueEmail() })
+  it('signs up with a bcrypt hash, sets an HttpOnly JWT cookie, and rejects duplicate email', async () => {
+    const { input, response, body, token } = await signup({ email: uniqueEmail() })
 
     expect(response.status).toBe(201)
     expect(body.success).toBe(true)
@@ -86,8 +95,11 @@ describe('authentication and profiles', () => {
       diet: input.diet,
     })
     expect(body.data.user.passwordHash).toBeUndefined()
-    expect(body.data.token).toEqual(expect.any(String))
-    const tokenPayload = jwt.verify(body.data.token, process.env.JWT_SECRET)
+    expect(body.data.token).toBeUndefined()
+    expect(token).toEqual(expect.any(String))
+    expect(response.headers.get('set-cookie')).toMatch(/;\s*HttpOnly/i)
+    expect(response.headers.get('set-cookie')).toMatch(/;\s*SameSite=Lax/i)
+    const tokenPayload = jwt.verify(token, process.env.JWT_SECRET)
     expect(tokenPayload.sub).toBe(body.data.user.id)
     expect(tokenPayload.userId).toBe(body.data.user.id)
 
@@ -114,11 +126,28 @@ describe('authentication and profiles', () => {
 
     expect(response.status).toBe(200)
     expect(body.data.user.email).toBe(input.email.toLowerCase())
-    expect(body.data.token).toEqual(expect.any(String))
+    expect(body.data.token).toBeUndefined()
+    expect(tokenFromCookie(response.headers.get('set-cookie'))).toEqual(expect.any(String))
 
     const invalidResponse = await login(input.email, 'wrong-password-123')
     expect(invalidResponse.status).toBe(401)
     expect((await invalidResponse.json()).error.message).toBe('Invalid email or password')
+  })
+
+  it('authenticates with the HttpOnly cookie and clears it on logout', async () => {
+    const { response: signupResponse } = await signup()
+    const cookie = signupResponse.headers.get('set-cookie').split(';', 1)[0]
+    const profileResponse = await fetch(`${baseUrl}${apiPrefix}/auth/me`, {
+      headers: { Cookie: cookie },
+    })
+    expect(profileResponse.status).toBe(200)
+
+    const logoutResponse = await fetch(`${baseUrl}${apiPrefix}/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    })
+    expect(logoutResponse.status).toBe(200)
+    expect(logoutResponse.headers.get('set-cookie')).toMatch(/Expires=Thu, 01 Jan 1970/i)
   })
 
   it('requires a bearer token and only reads or updates the authenticated profile', async () => {
@@ -138,7 +167,7 @@ describe('authentication and profiles', () => {
     ).toBe(401)
 
     const ownProfileResponse = await fetchMe(
-      first.body.data.token,
+      first.token,
       `?userId=${second.body.data.user.id}`,
     )
     expect(ownProfileResponse.status).toBe(200)
@@ -147,7 +176,7 @@ describe('authentication and profiles', () => {
     const attemptedImpersonation = await fetch(`${baseUrl}${apiPrefix}/auth/profile`, {
       method: 'PUT',
       headers: {
-        Authorization: `Bearer ${first.body.data.token}`,
+        Authorization: `Bearer ${first.token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ city: 'Pune', userId: second.body.data.user.id }),
@@ -157,7 +186,7 @@ describe('authentication and profiles', () => {
     const updatedResponse = await fetch(`${baseUrl}${apiPrefix}/auth/profile`, {
       method: 'PUT',
       headers: {
-        Authorization: `Bearer ${first.body.data.token}`,
+        Authorization: `Bearer ${first.token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -176,7 +205,7 @@ describe('authentication and profiles', () => {
       defaultBudget: 800,
     })
     expect(updatedBody.data.user.passwordHash).toBeUndefined()
-    expect((await (await fetchMe(second.body.data.token)).json()).data.user.city).toBe('Delhi')
+    expect((await (await fetchMe(second.token)).json()).data.user.city).toBe('Delhi')
   })
 
   it('returns a fresh, profile-bound bearer token for every valid evaluation request', async () => {

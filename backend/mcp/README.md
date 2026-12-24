@@ -64,7 +64,7 @@ All tools have Zod-validated input and output schemas.
 | --- | --- |
 | `search_restaurants` | Filter restaurants by city, cuisine, diet, budget, minimum rating, spice level and (with destination coordinates) maximum estimated ETA |
 | `get_menu` | Return menu items with dietary compatibility and allergen warnings for the authenticated profile |
-| `add_to_cart` | Add an available dish after checking profile, restaurant availability and single-restaurant cart rules |
+| `add_to_cart` | Add, set the quantity of, or remove a dish after checking profile, allergens, restaurant availability and single-restaurant cart rules; omitted `action` means add |
 | `view_cart` | Return the authenticated user's cart and server-calculated prices |
 | `preview_order` | Calculate subtotal, fixed ₹40 delivery fee and total; issue a one-use confirmation that expires in 10 minutes |
 | `place_order` | Revalidate owner, expiry, cart snapshot, price, opening status and dietary/allergen constraints before atomically consuming confirmation |

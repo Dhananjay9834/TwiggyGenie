@@ -1,9 +1,20 @@
+import { useState } from 'react'
 import { useCart } from '../hooks/useCart'
 import { getCuisineImage } from '../data/cuisineImages'
 
 export default function MenuCard({ dish, index }) {
   const { addItem, items } = useCart()
+  const [error, setError] = useState('')
   const quantity = items.find((item) => item.dish.id === dish.id)?.quantity ?? 0
+
+  async function handleAdd() {
+    setError('')
+    try {
+      await addItem(dish.id)
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
 
   return (
     <article className="menu-card">
@@ -31,12 +42,13 @@ export default function MenuCard({ dish, index }) {
           <button
             className={`add-button${quantity ? ' has-quantity' : ''}`}
             type="button"
-            onClick={() => addItem(dish)}
+            onClick={handleAdd}
             aria-label={`Add ${dish.name} to bag`}
           >
             {quantity ? `+ ${quantity} added` : 'Add'} <span aria-hidden="true">+</span>
           </button>
         </div>
+        {error && <p className="cart-error" role="alert">{error}</p>}
       </div>
     </article>
   )

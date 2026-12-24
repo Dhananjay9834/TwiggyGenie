@@ -11,9 +11,11 @@ function errorHandler(error, req, res, next) {
       : 500;
   const message = duplicateEmail
     ? 'An account with this email already exists'
-    : statusCode >= 500
-      ? 'An unexpected server error occurred'
-      : error.message;
+    : error.publicMessage === true
+      ? error.message
+      : statusCode >= 500
+        ? 'An unexpected server error occurred'
+        : error.message;
 
   if (statusCode >= 500) {
     console.error(error);
@@ -24,6 +26,9 @@ function errorHandler(error, req, res, next) {
     error: {
       message,
     },
+    ...(Array.isArray(res.locals?.toolTrace)
+      ? { toolTrace: res.locals.toolTrace }
+      : {}),
   });
 }
 

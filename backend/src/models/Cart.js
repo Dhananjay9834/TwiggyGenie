@@ -30,6 +30,7 @@ const cartSchema = new mongoose.Schema(
       ref: 'Restaurant',
       required: true,
     },
+    budgetLimit: { type: Number, min: 0 },
     items: { type: [cartItemSchema], default: [] },
   },
   { timestamps: true, strict: 'throw' },

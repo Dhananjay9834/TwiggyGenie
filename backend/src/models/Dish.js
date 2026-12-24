@@ -12,7 +12,13 @@ const dishSchema = new mongoose.Schema(
     vegType: { type: String, enum: ['veg', 'egg', 'nonveg'], required: true },
     jainFriendly: { type: Boolean, required: true, default: false },
     spiceLevel: { type: Number, required: true, min: 0, max: 5 },
-    allergens: { type: [{ type: String, trim: true }], required: true, default: [] },
+    allergens: {
+      type: [{ type: String, trim: true }],
+      required: true,
+      validate: (allergens) =>
+        Array.isArray(allergens) &&
+        allergens.every((allergen) => typeof allergen === 'string' && allergen.length > 0),
+    },
     price: { type: Number, required: true, min: 1 },
     prepMinutes: { type: Number, required: true, min: 1 },
     rating: { type: Number, required: true, min: 0, max: 5 },

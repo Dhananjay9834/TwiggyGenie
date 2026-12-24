@@ -3,6 +3,7 @@ const { rateLimit } = require('express-rate-limit');
 const {
   getMe,
   login,
+  logout,
   signup,
   updateProfile,
 } = require('../controllers/auth.controller');
@@ -42,6 +43,7 @@ const loginLimiter = rateLimit({
 
 router.post('/signup', signupLimiter, validateRequest(signupSchema), signup);
 router.post('/login', loginLimiter, validateRequest(loginSchema), login);
+router.post('/logout', logout);
 router.get('/me', authenticate, getMe);
 router.put('/profile', authenticate, validateRequest(profileSchema), updateProfile);
 

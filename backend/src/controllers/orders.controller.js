@@ -4,7 +4,11 @@ const orderService = require('../services/order.service');
 const createOrder = asyncHandler(async (req, res) => {
   const order = await orderService.createOrderFromCart(
     req.user._id,
-    { diet: req.user.diet, allergens: req.user.allergens },
+    {
+      diet: req.user.diet,
+      allergens: req.user.allergens,
+      defaultBudget: req.user.defaultBudget,
+    },
     res.locals.validatedBody.deliveryAddress,
   );
   return res.status(201).json({ success: true, data: order });

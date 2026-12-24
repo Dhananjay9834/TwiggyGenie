@@ -162,6 +162,42 @@ describe('restaurant and cart commerce APIs', () => {
         prepMinutes: 10,
         rating: 4.2,
       },
+      {
+        externalId: 'D1006',
+        restaurant: delhiRestaurant._id,
+        name: 'Non Jain Vegetables',
+        vegType: 'veg',
+        jainFriendly: false,
+        spiceLevel: 1,
+        allergens: [],
+        price: 150,
+        prepMinutes: 10,
+        rating: 4,
+      },
+      {
+        externalId: 'D1007',
+        restaurant: delhiRestaurant._id,
+        name: 'Egg Curry',
+        vegType: 'egg',
+        jainFriendly: false,
+        spiceLevel: 1,
+        allergens: [],
+        price: 150,
+        prepMinutes: 10,
+        rating: 4,
+      },
+      {
+        externalId: 'D1008',
+        restaurant: delhiRestaurant._id,
+        name: 'Groundnut Curry',
+        vegType: 'veg',
+        jainFriendly: false,
+        spiceLevel: 1,
+        allergens: ['groundnuts'],
+        price: 150,
+        prepMinutes: 10,
+        rating: 4,
+      },
     ])
 
     ;[owner, otherUser] = await User.create([
@@ -189,7 +225,11 @@ describe('restaurant and cart commerce APIs', () => {
   })
 
   beforeEach(async () => {
-    await Cart.deleteMany({})
+    await Promise.all([
+      Cart.deleteMany({}),
+      User.updateOne({ _id: owner._id }, { $set: { diet: 'veg', allergens: [], defaultBudget: 0 } }),
+      User.updateOne({ _id: otherUser._id }, { $set: { diet: 'veg', allergens: [], defaultBudget: 0 } }),
+    ])
   })
 
   afterAll(async () => {
@@ -381,6 +421,7 @@ describe('restaurant and cart commerce APIs', () => {
   })
 
   it('adds, updates, prices, and removes only available dishes from one restaurant', async () => {
+    await User.updateOne({ _id: owner._id }, { $set: { diet: 'nonveg' } })
     const firstAdd = await request('/api/cart/items', {
       method: 'POST',
       token: ownerToken,
@@ -483,4 +524,110 @@ describe('restaurant and cart commerce APIs', () => {
       total: 0,
     })
   })
+
+    it('enforces diet, allergen synonyms, and saved budget on cart add and quantity update', async () => {
+      await User.updateOne(
+        { _id: owner._id },
+        { $set: { diet: 'veg', allergens: ['peanuts'], defaultBudget: 250 } },
+      )
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1002', quantity: 1 },
+      })).status).toBe(422)
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1008', quantity: 1 },
+      })).status).toBe(422)
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1001', quantity: 2 },
+      })).status).toBe(422)
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1001', quantity: 1, budgetLimit: 300 },
+      })).status).toBe(422)
+
+      const added = await responseBody(await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1001', quantity: 1, budgetLimit: 200 },
+      }))
+      expect(added.data.budgetLimit).toBe(200)
+      const itemId = added.data.items[0].itemId
+      expect((await request(`/api/cart/items/${itemId}`, {
+        method: 'PUT',
+        token: ownerToken,
+        body: { quantity: 2 },
+      })).status).toBe(422)
+    })
+
+    it('enforces Jain and eggetarian classifications while allowing nonveg profiles both classes', async () => {
+      await User.updateOne({ _id: owner._id }, { $set: { diet: 'jain' } })
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1006', quantity: 1 },
+      })).status).toBe(422)
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1001', quantity: 1 },
+      })).status).toBe(201)
+
+      await Cart.deleteMany({})
+      await User.updateOne({ _id: owner._id }, { $set: { diet: 'eggetarian' } })
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1007', quantity: 1 },
+      })).status).toBe(201)
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: ownerToken,
+        body: { dishId: 'D1002', quantity: 1 },
+      })).status).toBe(422)
+
+      await Cart.deleteMany({})
+      await User.updateOne({ _id: otherUser._id }, { $set: { diet: 'nonveg' } })
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: otherUserToken,
+        body: { dishId: 'D1001', quantity: 1 },
+      })).status).toBe(201)
+      expect((await request('/api/cart/items', {
+        method: 'POST',
+        token: otherUserToken,
+        body: { dishId: 'D1002', quantity: 1 },
+      })).status).toBe(201)
+    })
+
+    it('rejects catalogue records with missing allergen metadata', async () => {
+      const externalId = 'D-UNKNOWN-ALLERGENS'
+      await Dish.collection.insertOne({
+        externalId,
+        restaurant: await Restaurant.findOne({ externalId: 'R100' }).then((record) => record._id),
+        name: 'Unverified Recipe',
+        vegType: 'veg',
+        jainFriendly: false,
+        spiceLevel: 1,
+        price: 100,
+        prepMinutes: 10,
+        rating: 4,
+      })
+      try {
+        const response = await request('/api/cart/items', {
+          method: 'POST',
+          token: ownerToken,
+          body: { dishId: externalId, quantity: 1 },
+        })
+        expect(response.status).toBe(422)
+        expect((await responseBody(response)).error.message).toContain('allergen information')
+      } finally {
+        await Dish.deleteOne({ externalId })
+      }
+    })
 })

@@ -23,6 +23,7 @@ interface UserRecord {
   diet: string;
   allergens: string[];
   address: string;
+  defaultBudget: number;
 }
 
 interface UserModel {
@@ -56,7 +57,9 @@ export const tokenVerifier: OAuthTokenVerifier = {
       throw invalidToken();
     }
 
-    const user = await User.findById(claims.sub).select('_id diet allergens address').lean();
+    const user = await User.findById(claims.sub)
+      .select('_id diet allergens address defaultBudget')
+      .lean();
     if (!user) throw invalidToken();
 
     return {
@@ -69,6 +72,7 @@ export const tokenVerifier: OAuthTokenVerifier = {
         diet: user.diet,
         allergens: user.allergens,
         address: user.address,
+        defaultBudget: user.defaultBudget,
       },
     };
   },
@@ -80,6 +84,7 @@ export interface AuthenticatedPrincipal {
   profile: {
     diet: 'veg' | 'nonveg' | 'jain' | 'eggetarian';
     allergens: string[];
+    defaultBudget: number;
   };
 }
 
@@ -91,6 +96,9 @@ export function getPrincipal(authInfo: AuthInfo | undefined): AuthenticatedPrinc
     !['veg', 'nonveg', 'jain', 'eggetarian'].includes(String(extra.diet)) ||
     !Array.isArray(extra.allergens) ||
     !extra.allergens.every((allergen) => typeof allergen === 'string') ||
+    typeof extra.defaultBudget !== 'number' ||
+    !Number.isFinite(extra.defaultBudget) ||
+    extra.defaultBudget < 0 ||
     typeof extra.address !== 'string'
   ) {
     throw new Error('Authenticated user context is missing or invalid');
@@ -102,6 +110,7 @@ export function getPrincipal(authInfo: AuthInfo | undefined): AuthenticatedPrinc
     profile: {
       diet: extra.diet as AuthenticatedPrincipal['profile']['diet'],
       allergens: extra.allergens,
+      defaultBudget: extra.defaultBudget,
     },
   };
 }

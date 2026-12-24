@@ -10,6 +10,11 @@ const addCartItem = asyncHandler(async (req, res) => {
   const result = await cartService.addCartItem(
     req.user._id,
     res.locals.validatedBody,
+    {
+      diet: req.user.diet,
+      allergens: req.user.allergens,
+      defaultBudget: req.user.defaultBudget,
+    },
   );
   return res.status(result.created ? 201 : 200).json({
     success: true,
@@ -22,6 +27,12 @@ const updateCartItem = asyncHandler(async (req, res) => {
     req.user._id,
     res.locals.validatedParams.itemId,
     res.locals.validatedBody.quantity,
+    {
+      diet: req.user.diet,
+      allergens: req.user.allergens,
+      defaultBudget: req.user.defaultBudget,
+    },
+    res.locals.validatedBody.budgetLimit,
   );
   return res.status(200).json({ success: true, data: cart });
 });

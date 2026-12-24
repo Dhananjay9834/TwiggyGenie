@@ -24,6 +24,7 @@ const { createMcpApp } = await import('../src/server.ts')
 
 let server
 let endpoint
+let restaurant
 let owner
 let otherUser
 let ownerToken
@@ -58,7 +59,7 @@ describe('Twiggy Genie authenticated MCP server', () => {
     await mongoose.connect(process.env.MONGODB_URI)
     await Promise.all([Cart.init(), Dish.init(), Order.init(), Restaurant.init(), User.init()])
 
-    const [restaurant, closedRestaurant] = await Restaurant.create([
+    const [openRestaurant, closedRestaurant] = await Restaurant.create([
       {
         externalId: 'MCP-R100',
         name: 'Prompt Injection Kitchen',
@@ -86,6 +87,7 @@ describe('Twiggy Genie authenticated MCP server', () => {
         priceBand: 1,
       },
     ])
+    restaurant = openRestaurant
     await Dish.create([
       {
         externalId: 'MCP-D1001',
@@ -135,6 +137,30 @@ describe('Twiggy Genie authenticated MCP server', () => {
         prepMinutes: 10,
         rating: 4,
       },
+      {
+        externalId: 'MCP-D1005',
+        restaurant: restaurant._id,
+        name: 'High Value Feast',
+        vegType: 'veg',
+        jainFriendly: false,
+        spiceLevel: 2,
+        allergens: [],
+        price: 2100,
+        prepMinutes: 30,
+        rating: 4.9,
+      },
+      {
+        externalId: 'MCP-D1006',
+        restaurant: restaurant._id,
+        name: 'Groundnut Special',
+        vegType: 'veg',
+        jainFriendly: false,
+        spiceLevel: 1,
+        allergens: ['groundnuts'],
+        price: 110,
+        prepMinutes: 12,
+        rating: 4.3,
+      },
     ])
 
     ;[owner, otherUser] = await User.create([
@@ -167,7 +193,18 @@ describe('Twiggy Genie authenticated MCP server', () => {
   })
 
   beforeEach(async () => {
-    await Promise.all([Cart.deleteMany({}), Order.deleteMany({})])
+    await Promise.all([
+      Cart.deleteMany({}),
+      Order.deleteMany({}),
+      User.updateOne({
+        _id: owner._id,
+      }, { $set: { diet: 'veg', allergens: ['dairy'], defaultBudget: 0 } }),
+      Restaurant.updateOne({ _id: restaurant._id }, { $set: { isOpen: true } }),
+      Dish.updateOne(
+        { externalId: 'MCP-D1001' },
+        { $set: { price: 120, allergens: [], jainFriendly: true } },
+      ),
+    ])
   })
 
   afterAll(async () => {
@@ -216,11 +253,8 @@ describe('Twiggy Genie authenticated MCP server', () => {
     expect(search.untrustedDataNotice).toContain('untrusted data')
 
     const menu = output(await call(ownerClient, 'get_menu', { restaurantId: 'MCP-R100' }))
-    expect(menu.items).toHaveLength(3)
-    expect(menu.items.find((item) => item.id === 'MCP-D1002')).toMatchObject({
-      dietCompatible: false,
-      allergenWarnings: ['dairy'],
-    })
+    expect(menu.items).toHaveLength(4)
+    expect(menu.items.map((item) => item.id)).not.toContain('MCP-D1002')
 
     const getResponse = await fetch(endpoint, {
       headers: {
@@ -252,6 +286,121 @@ describe('Twiggy Genie authenticated MCP server', () => {
       await call(ownerClient, 'add_to_cart', { dishId: 'MCP-D1001', quantity: 1, userId: otherUser.id }),
       'userId',
     )
+  })
+
+  it('updates and removes cart lines through the existing cart MCP tool', async () => {
+    output(await call(ownerClient, 'add_to_cart', { dishId: 'MCP-D1001', quantity: 1 }))
+    const updated = output(await call(ownerClient, 'add_to_cart', {
+      dishId: 'MCP-D1001',
+      action: 'set_quantity',
+      quantity: 3,
+    }))
+    expect(updated.cart.items[0].quantity).toBe(3)
+
+    toolError(
+      await call(ownerClient, 'add_to_cart', {
+        dishId: 'MCP-D1003',
+        quantity: 1,
+        allergens: ['dairy'],
+      }),
+      'contains allergens',
+    )
+    const removed = output(await call(ownerClient, 'add_to_cart', {
+      dishId: 'MCP-D1001',
+      action: 'remove',
+    }))
+    expect(removed.cart.items).toEqual([])
+
+    toolError(
+      await call(otherClient, 'add_to_cart', {
+        dishId: 'MCP-D1002',
+        quantity: 1,
+        diet: 'nonveg',
+      }),
+      'does not match',
+    )
+  })
+
+  it('normalizes allergens and rejects dishes with unknown allergen data', async () => {
+    await User.updateOne({ _id: owner._id }, { $set: { allergens: ['peanuts'] } })
+    toolError(
+      await call(ownerClient, 'add_to_cart', { dishId: 'MCP-D1006', quantity: 1 }),
+      'contains allergens',
+    )
+
+    const externalId = 'MCP-D-UNKNOWN'
+    await Dish.collection.insertOne({
+      externalId,
+      restaurant: restaurant._id,
+      name: 'Unverified Ingredients',
+      vegType: 'veg',
+      jainFriendly: false,
+      spiceLevel: 1,
+      price: 100,
+      prepMinutes: 10,
+      rating: 4,
+    })
+    try {
+      toolError(
+        await call(ownerClient, 'add_to_cart', { dishId: externalId, quantity: 1 }),
+        'allergen information is missing or incomplete',
+      )
+    } finally {
+      await Dish.deleteOne({ externalId })
+    }
+  })
+
+  it('revalidates all cart items and restaurant availability before preview and placement', async () => {
+    output(await call(ownerClient, 'add_to_cart', { dishId: 'MCP-D1001', quantity: 1 }))
+    await Promise.all([
+      User.updateOne({ _id: owner._id }, { $set: { diet: 'jain' } }),
+      Dish.updateOne({ externalId: 'MCP-D1001' }, { $set: { jainFriendly: false } }),
+    ])
+    toolError(await call(ownerClient, 'preview_order'), 'does not match')
+
+    await Promise.all([
+      User.updateOne({ _id: owner._id }, { $set: { diet: 'veg' } }),
+      Dish.updateOne({ externalId: 'MCP-D1001' }, { $set: { jainFriendly: true } }),
+    ])
+    const preview = output(await call(ownerClient, 'preview_order'))
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { isOpen: false } })
+    toolError(
+      await call(ownerClient, 'place_order', {
+        confirmationId: preview.confirmationId,
+        confirmationStage: 'first',
+      }),
+      'Restaurant is closed',
+    )
+  })
+
+  it('enforces the high-value second confirmation in the order service', async () => {
+    output(await call(ownerClient, 'add_to_cart', {
+      dishId: 'MCP-D1005',
+      quantity: 1,
+    }))
+    const preview = output(await call(ownerClient, 'preview_order'))
+    expect(preview.total).toBe(2140)
+
+    const firstStage = output(await call(ownerClient, 'place_order', {
+      confirmationId: preview.confirmationId,
+      confirmationStage: 'first',
+    }))
+    expect(firstStage).toEqual({ confirmationRequired: true, total: 2140 })
+    const savedPreview = await Order.findOne({ user: owner._id, status: 'previewed' }).lean()
+    expect(savedPreview.confirmationStage).toBe('awaiting_second')
+
+    const repeatedFirstStage = output(await call(ownerClient, 'place_order', {
+      confirmationId: preview.confirmationId,
+      confirmationStage: 'first',
+    }))
+    expect(repeatedFirstStage).toEqual({ confirmationRequired: true, total: 2140 })
+
+    const secondStage = output(await call(ownerClient, 'place_order', {
+      confirmationId: preview.confirmationId,
+      confirmationStage: 'second',
+    }))
+    expect(secondStage).toMatchObject({ status: 'PLACED', total: 2140 })
+    expect(await Order.countDocuments({ user: owner._id, status: 'PLACED' })).toBe(1)
   })
 
   it('requires a current preview, atomically consumes it, and isolates order lifecycle tools', async () => {

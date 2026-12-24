@@ -7,7 +7,7 @@ process.env.NODE_ENV = 'test'
 process.env.MONGODB_URI = `mongodb://127.0.0.1:27017/${databaseName}`
 process.env.JWT_SECRET = randomUUID().replaceAll('-', '').padEnd(32, 'o')
 process.env.JWT_EXPIRES_IN = '1h'
-process.env.ORDER_STATUS_DELAY_MS = '150'
+process.env.ORDER_STATUS_DELAY_MS = '1000'
 
 const require = createRequire(import.meta.url)
 const mongoose = require('mongoose')
@@ -53,7 +53,7 @@ async function createCart(userId, quantity = 2) {
   })
 }
 
-async function waitForStatus(orderId, status, timeoutMs = 1500) {
+async function waitForStatus(orderId, status, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     const order = await Order.findById(orderId).lean()
@@ -216,6 +216,18 @@ describe('authenticated order management API and status simulator', () => {
     expect(malformedIdResponse.status).toBe(400)
   })
 
+  it('blocks high-value orders on the one-step REST endpoint', async () => {
+    await Dish.updateOne({ _id: dish._id }, { $set: { price: 2100 } })
+    await createCart(owner._id, 1)
+    const response = await request('/orders', {
+      method: 'POST',
+      body: { deliveryAddress: '12 Garden Road, Delhi' },
+    })
+    expect(response.status).toBe(409)
+    expect((await responseBody(response)).error.message).toContain('confirmed twice')
+    expect(await Order.countDocuments({ user: owner._id, status: 'PLACED' })).toBe(0)
+  })
+
   it('simulates every valid stage independently and never advances a cancelled order', async () => {
     await createCart(owner._id, 1)
     const cancelledResponse = await request('/orders', {
@@ -224,13 +236,6 @@ describe('authenticated order management API and status simulator', () => {
     })
     const cancelledBody = await responseBody(cancelledResponse)
     const cancelledOrder = cancelledBody.data
-
-    const progressingResponse = await request('/orders', {
-      method: 'POST',
-      body: { deliveryAddress: '12 Garden Road, Delhi' },
-    })
-    const progressingBody = await responseBody(progressingResponse)
-    const progressingOrder = progressingBody.data
 
     const cancelResponse = await request(`/orders/${cancelledOrder.orderId}/cancel`, {
       method: 'POST',
@@ -248,6 +253,13 @@ describe('authenticated order management API and status simulator', () => {
       { method: 'POST', token: otherUserToken },
     )
     expect(foreignCancelResponse.status).toBe(404)
+
+    const progressingResponse = await request('/orders', {
+      method: 'POST',
+      body: { deliveryAddress: '12 Garden Road, Delhi' },
+    })
+    const progressingBody = await responseBody(progressingResponse)
+    const progressingOrder = progressingBody.data
 
     await waitForStatus(progressingOrder.orderId, 'ACCEPTED')
     const lateCancelResponse = await request(

@@ -31,6 +31,7 @@ const cartSnapshotSchema = new mongoose.Schema(
     restaurant: { type: restaurantSnapshotSchema, required: true },
     items: { type: [orderItemSnapshotSchema], required: true },
     subtotal: { type: Number, required: true, min: 0 },
+    budgetLimit: { type: Number, min: 0 },
   },
   { _id: false },
 );
@@ -61,6 +62,12 @@ const orderSchema = new mongoose.Schema(
       ],
       required: true,
       default: 'previewed',
+    },
+    confirmationStage: {
+      type: String,
+      enum: ['awaiting_first', 'awaiting_second'],
+      default: 'awaiting_first',
+      required: true,
     },
     deliveryAddressSnapshot: {
       type: String,

@@ -3,19 +3,21 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
 const { verifyAccessToken } = require('../utils/accessToken');
+const { getAccessTokenCookie } = require('../utils/authCookie');
 
 const authenticatedUserFields = 'name email address city diet allergens defaultBudget createdAt';
 
 async function authenticate(req, res, next) {
   const authorization = req.get('authorization');
   const match = authorization?.match(/^Bearer\s+([^\s]+)$/i);
-  if (!match) {
-    return next(new AppError('Bearer token is required', 401));
+  const token = match?.[1] || (!authorization ? getAccessTokenCookie(req) : null);
+  if (!token) {
+    return next(new AppError('Authentication is required', 401));
   }
 
   let payload;
   try {
-    payload = verifyAccessToken(match[1]);
+    payload = verifyAccessToken(token);
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.NotBeforeError) {
       return next(new AppError('Invalid or expired bearer token', 401));
@@ -38,6 +40,7 @@ async function authenticate(req, res, next) {
   }
 
   req.user = user;
+  req.accessToken = token;
   return next();
 }
 

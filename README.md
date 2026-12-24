@@ -57,7 +57,7 @@ Requirements: Node.js 20.19+ or 22.12+ and MongoDB (local or hosted).
 
 The Vite development server proxies `/api` requests to `http://localhost:5000`. The API health endpoint is `http://localhost:5000/api/health`; the catalog is available at `http://localhost:5000/api/menu`.
 
-Authentication routes are `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, and `PUT /api/auth/profile`. Protected routes resolve users from the verified JWT subject; profile updates do not accept a client-supplied user ID. `POST /api/eval/token` issues a new user-bound token in development and test. In production it is disabled unless `ENABLE_EVAL_TOKEN=true` is explicitly configured, and remains rate-limited.
+Authentication routes are `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, and `PUT /api/auth/profile`. Browser sign-in uses a short-lived HttpOnly, SameSite cookie; bearer tokens remain supported for API clients. Protected routes resolve users from the verified JWT subject; profile updates do not accept a client-supplied user ID. `POST /api/eval/token` issues a new user-bound token in development and test. In production it is disabled unless `ENABLE_EVAL_TOKEN=true` is explicitly configured, and remains rate-limited.
 
 Commerce endpoints include public restaurant search/details/menus and authenticated, per-user cart operations. Request/response examples, filters, and the non-guaranteed delivery ETA calculation are documented in [docs/commerce-api.md](./docs/commerce-api.md).
 
@@ -90,4 +90,26 @@ npm run build
 
 The backend requires MongoDB to start. The health endpoint reports the current database connection state. Authentication tests require MongoDB at `127.0.0.1:27017`; they create and drop a uniquely named test database. Catalog validation does not require MongoDB.
 
-The cart currently keeps state in the browser, and checkout is intentionally disabled; order persistence, Gemini, and MCP are not implemented in this scaffold.
+The authenticated Genie AI Agent uses Gemini for intent extraction and the eight authenticated Twiggy MCP commerce tools for ordering. See [backend/docs/agent.md](./backend/docs/agent.md) for setup, conversation behavior, safety gates, and tests.
+
+The React workspace provides signup/sign-in, profile preferences, persistent multi-turn chats, live MCP activity traces, server-backed cart editing, order previews, and order tracking. Chat history and conversation IDs are kept per user in the browser; authentication tokens are kept only in the HttpOnly cookie.
+
+## Run a full ordering demonstration
+
+Set `GEMINI_API_KEY` in `backend\.env` (the optional `GEMINI_MODEL` defaults to
+`gemini-2.5-flash`), configure MongoDB as described above, and start the API
+and frontend. Seed the catalog with `npm run seed` if it is not already loaded.
+Sign up in the frontend, then set a delivery address, Bengaluru city,
+vegetarian preference, peanuts as an allergen, and an ₹800 default budget in
+Profile.
+
+Send this request in the chat:
+
+> Order one spicy vegetarian dish under ₹500 in Bengaluru. No peanuts.
+
+Genie searches restaurants and menus through MCP, adds a matching dish, reads
+the backend cart, and previews the server-calculated total. Expand the tool
+trace to inspect actual tool arguments and results. Review the complete preview
+and click **Confirm order** (or explicitly reply “confirm order”) to place it.
+Then send **Track my order** to retrieve the order status through MCP. The
+confirmation ID remains server-side and is never included in the browser trace.

@@ -4,9 +4,10 @@ const Order = require('../models/Order');
 const AppError = require('../utils/AppError');
 const cartService = require('./cart.service');
 const orderStatusSimulator = require('./orderStatusSimulator.service');
+const { DELIVERY_FEE_RUPEES } = require('./commerce.constants');
 
 const PREVIEW_TTL_MINUTES = 10;
-const DELIVERY_FEE_RUPEES = 40;
+const HIGH_VALUE_CONFIRMATION_THRESHOLD = 2000;
 const lifecycleTransitions = new Map([
   ['PLACED', 'ACCEPTED'],
   ['ACCEPTED', 'PREPARING'],
@@ -41,6 +42,7 @@ function createCartSnapshot(cart) {
       }))
       .sort((left, right) => left.dishId.localeCompare(right.dishId)),
     subtotal: cart.subtotal,
+    budgetLimit: cart.budgetLimit,
   };
 }
 
@@ -80,6 +82,13 @@ async function createOrderFromCart(userId, profile, deliveryAddress) {
   await Order.init();
   const addressSnapshot = validateDeliveryAddress(deliveryAddress);
   const { snapshot, snapshotHash } = await getCurrentSnapshot(userId, profile);
+  const total = snapshot.subtotal + DELIVERY_FEE_RUPEES;
+  if (total > HIGH_VALUE_CONFIRMATION_THRESHOLD) {
+    throw new AppError(
+      'Orders above ₹2,000 must be previewed and confirmed twice through the MCP order flow',
+      409,
+    );
+  }
   const confirmationId = randomBytes(32).toString('base64url');
   const now = new Date();
   const order = await Order.create({
@@ -92,7 +101,7 @@ async function createOrderFromCart(userId, profile, deliveryAddress) {
     consumedAt: now,
     status: 'PLACED',
     deliveryFee: DELIVERY_FEE_RUPEES,
-    total: snapshot.subtotal + DELIVERY_FEE_RUPEES,
+    total,
     placedAt: now,
   });
 
@@ -117,6 +126,7 @@ async function previewOrder(userId, profile) {
     expiresAt,
     consumedAt: null,
     status: 'previewed',
+    confirmationStage: 'awaiting_first',
     deliveryFee,
     total,
   });
@@ -139,7 +149,16 @@ function invalidConfirmationError() {
   );
 }
 
-async function placeOrder(userId, confirmationId, profile, deliveryAddress) {
+async function placeOrder(
+  userId,
+  confirmationId,
+  profile,
+  deliveryAddress,
+  confirmationStage = 'first',
+) {
+  if (!['first', 'second'].includes(confirmationStage)) {
+    throw new AppError('Order confirmation stage is invalid', 400);
+  }
   const confirmationIdHash = hashValue(confirmationId);
   const now = new Date();
   const addressSnapshot = validateDeliveryAddress(deliveryAddress);
@@ -164,6 +183,37 @@ async function placeOrder(userId, confirmationId, profile, deliveryAddress) {
     throw new AppError('Cart or final price changed after preview; create a new preview', 409);
   }
 
+  const isHighValue = preview.total > HIGH_VALUE_CONFIRMATION_THRESHOLD;
+  const storedConfirmationStage = preview.confirmationStage || 'awaiting_first';
+  if (isHighValue && confirmationStage === 'first') {
+    if (storedConfirmationStage === 'awaiting_second') {
+      return { confirmationRequired: true, total: preview.total };
+    }
+    const advancedPreview = await Order.findOneAndUpdate(
+      {
+        _id: preview._id,
+        user: userId,
+        confirmationIdHash,
+        cartSnapshotHash: snapshotHash,
+        status: 'previewed',
+        consumedAt: null,
+        expiresAt: { $gt: now },
+        confirmationStage: 'awaiting_first',
+      },
+      { $set: { confirmationStage: 'awaiting_second' } },
+      { returnDocument: 'after' },
+    ).lean();
+    if (!advancedPreview) throw invalidConfirmationError();
+    return { confirmationRequired: true, total: preview.total };
+  }
+  if (isHighValue && storedConfirmationStage !== 'awaiting_second') {
+    throw new AppError('A first confirmation is required before the second confirmation', 409);
+  }
+  if (!isHighValue && confirmationStage !== 'first') {
+    throw new AppError('This order does not require a second confirmation', 409);
+  }
+
+  const requiredStoredStage = isHighValue ? 'awaiting_second' : 'awaiting_first';
   const order = await Order.findOneAndUpdate(
     {
       _id: preview._id,
@@ -173,6 +223,7 @@ async function placeOrder(userId, confirmationId, profile, deliveryAddress) {
       status: 'previewed',
       consumedAt: null,
       expiresAt: { $gt: now },
+      confirmationStage: requiredStoredStage,
     },
     {
       $set: {
