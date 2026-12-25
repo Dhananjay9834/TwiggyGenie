@@ -78,37 +78,6 @@ async function getCurrentSnapshot(userId, profile) {
   return { cart, snapshot, snapshotHash: hashValue(JSON.stringify(snapshot)) };
 }
 
-async function createOrderFromCart(userId, profile, deliveryAddress) {
-  await Order.init();
-  const addressSnapshot = validateDeliveryAddress(deliveryAddress);
-  const { snapshot, snapshotHash } = await getCurrentSnapshot(userId, profile);
-  const total = snapshot.subtotal + DELIVERY_FEE_RUPEES;
-  if (total > HIGH_VALUE_CONFIRMATION_THRESHOLD) {
-    throw new AppError(
-      'Orders above ₹2,000 must be previewed and confirmed twice through the MCP order flow',
-      409,
-    );
-  }
-  const confirmationId = randomBytes(32).toString('base64url');
-  const now = new Date();
-  const order = await Order.create({
-    user: userId,
-    confirmationIdHash: hashValue(confirmationId),
-    cartSnapshotHash: snapshotHash,
-    cartSnapshot: snapshot,
-    deliveryAddressSnapshot: addressSnapshot,
-    expiresAt: new Date(now.getTime() + PREVIEW_TTL_MINUTES * 60 * 1000),
-    consumedAt: now,
-    status: 'PLACED',
-    deliveryFee: DELIVERY_FEE_RUPEES,
-    total,
-    placedAt: now,
-  });
-
-  orderStatusSimulator.scheduleOrderProgress(order._id);
-  return serializeOrder(order);
-}
-
 async function previewOrder(userId, profile) {
   await Order.init();
   const { snapshot, snapshotHash } = await getCurrentSnapshot(userId, profile);
@@ -313,7 +282,6 @@ async function updateOrderStatus(orderId, status) {
 
 module.exports = {
   cancelOrder,
-  createOrderFromCart,
   getOrder,
   getOrders,
   placeOrder,

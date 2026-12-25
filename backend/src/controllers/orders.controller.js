@@ -1,17 +1,34 @@
 const asyncHandler = require('../utils/asyncHandler');
 const orderService = require('../services/order.service');
 
-const createOrder = asyncHandler(async (req, res) => {
-  const order = await orderService.createOrderFromCart(
+function getUserProfile(user) {
+  return {
+    diet: user.diet,
+    allergens: user.allergens,
+    defaultBudget: user.defaultBudget,
+  };
+}
+
+const previewOrder = asyncHandler(async (req, res) => {
+  const preview = await orderService.previewOrder(
     req.user._id,
-    {
-      diet: req.user.diet,
-      allergens: req.user.allergens,
-      defaultBudget: req.user.defaultBudget,
-    },
-    res.locals.validatedBody.deliveryAddress,
+    getUserProfile(req.user),
   );
-  return res.status(201).json({ success: true, data: order });
+  return res.status(200).json({ success: true, data: preview });
+});
+
+const createOrder = asyncHandler(async (req, res) => {
+  const result = await orderService.placeOrder(
+    req.user._id,
+    res.locals.validatedBody.confirmationId,
+    getUserProfile(req.user),
+    res.locals.validatedBody.deliveryAddress,
+    res.locals.validatedBody.confirmationStage,
+  );
+  if ('confirmationRequired' in result) {
+    return res.status(202).json({ success: true, data: result });
+  }
+  return res.status(201).json({ success: true, data: result });
 });
 
 const getOrders = asyncHandler(async (req, res) => {
@@ -35,4 +52,4 @@ const cancelOrder = asyncHandler(async (req, res) => {
   return res.status(200).json({ success: true, data: order });
 });
 
-module.exports = { cancelOrder, createOrder, getOrder, getOrders };
+module.exports = { cancelOrder, createOrder, getOrder, getOrders, previewOrder };

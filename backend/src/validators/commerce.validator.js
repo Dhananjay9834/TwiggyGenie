@@ -58,9 +58,13 @@ const updateCartItemSchema = z
   })
   .strict();
 
+const createOrderPreviewSchema = z.object({}).strict();
+
 const createOrderSchema = z
   .object({
+    confirmationId: z.string().min(40).max(100),
     deliveryAddress: z.string().trim().min(1).max(500),
+    confirmationStage: z.enum(['first', 'second']).default('first'),
   })
   .strict();
 
@@ -72,6 +76,7 @@ module.exports = {
   addCartItemSchema,
   cartItemParamsSchema,
   createOrderSchema,
+  createOrderPreviewSchema,
   orderParamsSchema,
   restaurantParamsSchema,
   restaurantSearchSchema,

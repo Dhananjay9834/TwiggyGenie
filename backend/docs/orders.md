@@ -1,27 +1,44 @@
 # Order management API
 
-All order routes require `Authorization: Bearer <JWT>`. Orders are scoped to
-the authenticated user. Request totals and dish prices are never accepted from
-the client; the API snapshots current cart items and catalog prices when an
-order is created.
+All order routes require `Authorization: Bearer <JWT>`. Orders are scoped to the authenticated user. Request totals and dish prices
+are never accepted from the client; the API snapshots current cart items and
+catalog prices when a preview is created. Every order placement requires that
+preview's single-use confirmation ID.
 
 ## Endpoints
 
+### `POST /api/orders/preview`
+
+Creates a preview for the authenticated user's non-empty cart. The restaurant
+must be open and the items must match the user's saved dietary and allergen
+profile. The endpoint accepts an empty JSON object and returns the server's
+prices, total, expiry, and one-use `confirmationId`:
+
+```json
+{}
+```
+
+The preview does not create an order. Its confirmation ID expires after ten
+minutes and is bound to the authenticated user and exact cart/price snapshot.
+
 ### `POST /api/orders`
 
-Creates an order from the authenticated user's non-empty cart. The restaurant
-must be open and the items must match the user's saved dietary and allergen
-profile. The request supplies the delivery address to snapshot:
+Places an order only from a valid preview. The caller must explicitly submit
+the confirmation ID and delivery address:
 
 ```json
 {
-  "deliveryAddress": "12 Garden Road, Delhi"
+  "confirmationId": "<id returned by POST /api/orders/preview>",
+  "deliveryAddress": "12 Garden Road, Delhi",
+  "confirmationStage": "first"
 }
 ```
 
-Returns `201 Created` with item names, quantities and unit/line prices,
-`deliveryAddress`, subtotal, delivery fee, total, and initial status `PLACED`.
-The delivery fee follows the Commerce API's fixed ₹40 fee.
+Returns `201 Created` when placed. Orders above ₹2,000 return `202 Accepted`
+after the first confirmation and require a second request with the same
+confirmation ID and `"confirmationStage": "second"`. Invalid, expired, reused,
+foreign, stale-cart, or stale-price confirmations are rejected. The delivery
+fee follows the Commerce API's fixed ₹40 fee.
 
 ### `GET /api/orders`
 

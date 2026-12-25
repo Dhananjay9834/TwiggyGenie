@@ -1,86 +1,228 @@
 # Twiggy Genie
 
-Twiggy Genie is a food-ordering application scaffold with an independently runnable React/Vite frontend and Express/Mongoose backend. The menu API reads the existing catalog under `data/twiggy_genie_v1`. The backend can also import that catalog into MongoDB with stable source IDs.
+Twiggy Genie is a food-ordering application prototype with a React web
+interface, an Express/MongoDB Commerce API, an authenticated MCP server, and a
+Gemini-powered natural-language ordering agent. Its bundled catalogue contains
+restaurants, dishes, and sample user intents for local evaluation.
 
-## Project layout
+> **Project status:** Local development and automated backend tests are
+> available. No deployed environment is included. The latest live evaluation
+> attempt was blocked before any evaluation task ran; see
+> [Actual evaluation results](#actual-evaluation-results).
 
-- `backend/src/config` — validated environment settings and MongoDB connection.
-- `backend/src/controllers` — HTTP request handlers.
-- `backend/src/models` — Mongoose user, restaurant, and dish schemas.
-- `backend/src/routes` — health, menu, authentication, and evaluation endpoints.
-- `backend/src/services` — catalog, authentication, password, and token logic.
-- `backend/src/middleware` — request validation, authentication, rate limiting, and error handling.
-- `backend/src/utils` — shared application errors, async helpers, and JWT signing.
-- `backend/src/validators` — Zod schemas for API inputs, authentication, profiles, and catalog data.
-- `backend/scripts` — read-only catalog validation utility.
-- `frontend/src/components` — reusable ordering interface components.
-- `frontend/src/pages` — page-level composition.
-- `frontend/src/services` — Axios API client.
-- `frontend/src/hooks` — reusable React hooks.
-- `frontend/src/context` — application-wide cart state.
-- `frontend/src/data` — cuisine-to-image presentation mapping.
-- `frontend/src/assets` — frontend visual assets.
-- `data/twiggy_genie_v1` — supplied restaurant, dish, and evaluation data.
+## Problem statement
 
-## Run locally
+Food-ordering requests often combine several constraints: cuisine, diet,
+allergies, price, delivery time, cart edits, and explicit consent before
+checkout. Twiggy Genie provides a prototype flow for interpreting such requests
+and applying those constraints through server-validated Commerce and MCP
+operations rather than trusting model-selected prices or user identities.
 
-Requirements: Node.js 20.19+ or 22.12+ and MongoDB (local or hosted).
+## Main features
 
-1. Copy the backend environment template:
+- Restaurant search, restaurant menus, and a seeded sample catalogue.
+- Profile-based vegetarian, eggetarian, Jain, allergen, and budget checks.
+- Per-user carts and server-calculated prices.
+- Natural-language requests and multi-turn edits through the Genie agent.
+- Authenticated MCP tools for search, menu, cart, preview, placement, tracking,
+  and cancellation.
+- Preview-backed order placement; orders above ₹2,000 require a second
+  confirmation.
+- Estimated delivery times from catalogue coordinates and dish preparation
+  times. Estimates are not guarantees.
+- A Node-based live evaluation runner that reads the 40 supplied intents and
+  emits JSON and Markdown reports with tool traces.
 
-   ```powershell
-   Copy-Item backend\.env.example backend\.env
-   ```
+## Technology stack
 
-   Generate a JWT secret, then set both `MONGODB_URI` and `JWT_SECRET` in `backend\.env`:
+| Area | Technologies |
+|---|---|
+| Web client | React 19, Vite 8, Axios |
+| API | Node.js, Express 5, Mongoose 9 |
+| Database | MongoDB |
+| Agent | Google GenAI SDK / Gemini |
+| Tool protocol | TypeScript, MCP SDK, Streamable HTTP, Zod |
+| Authentication | HS256 JWT, HttpOnly cookie, bcrypt |
+| Tests | Vitest |
 
-   ```powershell
-   node -p "require('node:crypto').randomBytes(48).toString('base64url')"
-   ```
+## System architecture
 
-   Edit `backend\.env` before starting the API. Do not commit this file.
-2. In a terminal, start the API:
+```mermaid
+flowchart LR
+  User["User"]
+  UI["React UI"]
+  Vite["Vite dev server"]
+  API["Express API<br/>/api"]
+  Agent["Genie agent"]
+  Gemini["Gemini intent extraction"]
+  MCPClient["MCP client"]
+  MCP["Authenticated MCP<br/>Streamable HTTP /mcp"]
+  Commerce["Commerce services"]
+  DB[("MongoDB")]
 
-   ```powershell
-   Set-Location backend
-   npm install
-   npm run dev
-   ```
-
-3. In a second terminal, start the frontend:
-
-   ```powershell
-   Set-Location frontend
-   npm install
-   npm run dev
-   ```
-
-The Vite development server proxies `/api` requests to `http://localhost:5000`. The API health endpoint is `http://localhost:5000/api/health`; the catalog is available at `http://localhost:5000/api/menu`.
-
-Authentication routes are `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, and `PUT /api/auth/profile`. Browser sign-in uses a short-lived HttpOnly, SameSite cookie; bearer tokens remain supported for API clients. Protected routes resolve users from the verified JWT subject; profile updates do not accept a client-supplied user ID. `POST /api/eval/token` issues a new user-bound token in development and test. In production it is disabled unless `ENABLE_EVAL_TOKEN=true` is explicitly configured, and remains rate-limited.
-
-Commerce endpoints include public restaurant search/details/menus and authenticated, per-user cart operations. Request/response examples, filters, and the non-guaranteed delivery ETA calculation are documented in [docs/commerce-api.md](./docs/commerce-api.md).
-
-## Checks
-
-Run backend tests and validate the supplied catalog:
-
-```powershell
-Set-Location backend
-npm test
-npm run validate:catalog
+  User --> UI
+  UI --> Vite
+  Vite -->|"/api proxy"| API
+  API --> Agent
+  Agent --> Gemini
+  Agent --> MCPClient
+  MCPClient --> MCP
+  API --> Commerce
+  MCP --> Commerce
+  Commerce --> DB
 ```
 
-With `MONGODB_URI` configured in `backend\.env`, import the JSON dataset with:
+In the combined backend, the API and MCP endpoint share the backend process.
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for request flows, authentication,
+confirmation lifecycle, and component responsibilities.
+
+## Project structure
+
+```text
+backend/
+  mcp/                 TypeScript MCP server and integration tests
+  scripts/             Catalogue import and validation
+  src/
+    agent/             Genie routes, intent extraction, tool orchestration
+    config/            Environment and MongoDB configuration
+    controllers/       HTTP controllers
+    middleware/        Authentication, validation, errors
+    models/            Mongoose models
+    routes/             REST routes
+    services/           Commerce, dietary, cart, and order logic
+  test/                Backend and API tests
+data/twiggy_genie_v1/  Restaurant, dish, and 40-intent JSON/CSV files
+docs/                  Commerce and security audit documentation
+evals/
+  run.mjs              Live evaluation runner
+  results/             Latest generated evaluation reports
+frontend/
+  src/                 React app, pages, components, state, API client
+```
+
+## Prerequisites
+
+- Node.js **20.19+** or **22.12+** (newer compatible releases also work).
+- npm.
+- MongoDB reachable by the backend (local or hosted).
+- A Gemini API key to use the natural-language agent.
+- Optional: an MCP Inspector installation to connect interactively to `/mcp`.
+
+## Installation
+
+Clone the repository and install backend and frontend dependencies in their
+own packages:
 
 ```powershell
 Set-Location backend
+npm install
+
+Set-Location ..\frontend
+npm install
+```
+
+The sample dataset is already included under `data/twiggy_genie_v1`; no
+additional dataset download is needed for the checked-in catalogue.
+
+## Environment variables
+
+Copy the example file and generate a local JWT secret:
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+node -p "require('node:crypto').randomBytes(48).toString('base64url')"
+```
+
+Edit `backend\.env`. Do not commit the real file or its secrets.
+
+| Variable | Example/default | Purpose |
+|---|---|---|
+| `NODE_ENV` | `development` | Runtime environment |
+| `PORT` | `5000` | Combined API/MCP HTTP port |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/twiggy_genie` | MongoDB connection |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | Allowed browser origin(s), comma-separated |
+| `JWT_SECRET` | Generate a private random value (32+ characters) | HS256 signing/verifying secret |
+| `JWT_EXPIRES_IN` | `1h` | JWT lifetime (`s`, `m`, `h`, or `d`) |
+| `BCRYPT_ROUNDS` | `12` | Password hash cost (10–14) |
+| `ORDER_STATUS_DELAY_MS` | `60000` | Order simulator transition delay |
+| `ENABLE_EVAL_TOKEN` | `false` | Enables the eval-token endpoint in production |
+| `GEMINI_API_KEY` | — | Required for agent intent extraction |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Optional Gemini model override |
+| `TWIGGY_MCP_URL` | `http://127.0.0.1:5000/mcp` | Optional agent MCP URL override |
+| `MCP_HOST` | `127.0.0.1` | Standalone MCP bind host |
+| `MCP_PORT` | `5001` | Standalone MCP port |
+| `MCP_ALLOWED_HOSTS` | — | Required allowlist for non-loopback standalone MCP bind |
+| `MCP_ALLOWED_ORIGINS` | — | Optional standalone MCP browser-origin allowlist |
+
+The backend validates its core settings at startup. `GEMINI_API_KEY` is
+required by the agent when a chat request is made.
+
+## MongoDB configuration
+
+Start MongoDB locally or provide a reachable hosted MongoDB URI in
+`MONGODB_URI`. The default example database is `twiggy_genie` on
+`127.0.0.1:27017`. The backend connects to MongoDB at startup; its health
+endpoint is:
+
+```text
+GET http://localhost:5000/api/health
+```
+
+The health response includes the current database connection state.
+
+## Dataset validation and import
+
+The repository includes:
+
+- `data/twiggy_genie_v1/restaurants.json` and `.csv`
+- `data/twiggy_genie_v1/dishes.json` and `.csv`
+- `data/twiggy_genie_v1/intents.json` (40 sample intents)
+
+Validate the local files, then import them into the configured MongoDB:
+
+```powershell
+Set-Location backend
+npm run validate:catalog
 npm run seed
 ```
 
-To import the CSV versions instead, run `npm run seed -- --format csv`. The importer validates records and restaurant references before writing, reports and skips invalid records, upserts by the dataset IDs, and verifies the imported document counts. Restaurant descriptions are stored as literal, untrusted text; they must never be treated as instructions or executed. The supplied data has restaurant opening hours but does not include separate delivery information.
+To import the CSV versions instead:
 
-Run frontend lint and production build:
+```powershell
+npm run seed -- --format csv
+```
+
+The importer validates records and restaurant references, upserts using the
+stable dataset IDs, and reports imported counts. Preserve source IDs such as
+`R001` and `D0001`; tests and MCP examples use them. Restaurant descriptions
+are untrusted data.
+
+## Start the backend
+
+With MongoDB configured and the catalogue seeded:
+
+```powershell
+Set-Location backend
+npm run dev
+```
+
+The combined server starts the REST API and MCP endpoint on port `5000` by
+default. `npm start` starts the non-watch backend process. Check
+`http://localhost:5000/api/health` before using the client.
+
+## Start the frontend
+
+In a second terminal:
+
+```powershell
+Set-Location frontend
+npm run dev
+```
+
+Open the URL Vite prints (normally `http://localhost:5173`). The Vite
+development server proxies `/api` requests to `http://localhost:5000`.
+
+Optional frontend checks:
 
 ```powershell
 Set-Location frontend
@@ -88,28 +230,297 @@ npm run lint
 npm run build
 ```
 
-The backend requires MongoDB to start. The health endpoint reports the current database connection state. Authentication tests require MongoDB at `127.0.0.1:27017`; they create and drop a uniquely named test database. Catalog validation does not require MongoDB.
+## Gemini API configuration
 
-The authenticated Genie AI Agent uses Gemini for intent extraction and the eight authenticated Twiggy MCP commerce tools for ordering. See [backend/docs/agent.md](./backend/docs/agent.md) for setup, conversation behavior, safety gates, and tests.
+Set `GEMINI_API_KEY` in `backend\.env` and restart the backend. The default
+model is `gemini-2.5-flash`; override it with `GEMINI_MODEL` if needed. The
+agent extracts structured intent with Gemini, then performs Commerce actions
+through authenticated MCP tools.
 
-The React workspace provides signup/sign-in, profile preferences, persistent multi-turn chats, live MCP activity traces, server-backed cart editing, order previews, and order tracking. Chat history and conversation IDs are kept per user in the browser; authentication tokens are kept only in the HttpOnly cookie.
+Without a configured key, agent chat is unavailable; REST catalogue/cart/order
+routes do not require Gemini.
 
-## Run a full ordering demonstration
+## Authentication
 
-Set `GEMINI_API_KEY` in `backend\.env` (the optional `GEMINI_MODEL` defaults to
-`gemini-2.5-flash`), configure MongoDB as described above, and start the API
-and frontend. Seed the catalog with `npm run seed` if it is not already loaded.
-Sign up in the frontend, then set a delivery address, Bengaluru city,
-vegetarian preference, peanuts as an allergen, and an ₹800 default budget in
-Profile.
+Browser sign-up and login use:
 
-Send this request in the chat:
+- `POST /api/auth/signup`
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
+- `GET /api/auth/me`
+- `PUT /api/auth/profile`
 
-> Order one spicy vegetarian dish under ₹500 in Bengaluru. No peanuts.
+Signup/login set the `twiggy_access` HttpOnly, SameSite cookie. API and MCP
+clients may use `Authorization: Bearer <JWT>`. Protected operations derive the
+user from the verified token rather than accepting a caller-supplied user ID.
 
-Genie searches restaurants and menus through MCP, adds a matching dish, reads
-the backend cart, and previews the server-calculated total. Expand the tool
-trace to inspect actual tool arguments and results. Review the complete preview
-and click **Confirm order** (or explicitly reply “confirm order”) to place it.
-Then send **Track my order** to retrieve the order status through MCP. The
-confirmation ID remains server-side and is never included in the browser trace.
+### Generate a test token
+
+`POST /api/eval/token` creates a user-bound test identity and returns a JWT.
+It is available outside production; in production it returns 404 unless
+`ENABLE_EVAL_TOKEN=true`. It is rate-limited to 10 requests per 15 minutes.
+
+PowerShell example:
+
+```powershell
+$body = @{
+  diet = "veg"
+  allergens = @("peanut")
+  city = "Bengaluru"
+  budget = 800
+} | ConvertTo-Json
+
+$testToken = Invoke-RestMethod `
+  -Uri "http://localhost:5000/api/eval/token" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body $body
+
+$token = $testToken.token
+```
+
+Example response shape (the token is a secret and must not be logged):
+
+```json
+{
+  "token": "<JWT>"
+}
+```
+
+The generated test profile initially has an empty address. Set an address
+before placing orders:
+
+```powershell
+Invoke-RestMethod `
+  -Uri "http://localhost:5000/api/auth/profile" `
+  -Method Put `
+  -Headers @{ Authorization = "Bearer $token" } `
+  -ContentType "application/json" `
+  -Body '{"address":"12 Garden Road, Bengaluru"}'
+```
+
+## Example JSON request and response
+
+Chat request:
+
+```http
+POST /api/agent/chat
+Authorization: Bearer <JWT>
+Content-Type: application/json
+```
+
+```json
+{
+  "conversationId": "optional-existing-conversation-id",
+  "message": "Order something spicy under 300 rupees. No peanuts. I am vegetarian."
+}
+```
+
+Illustrative response shape; values below are placeholders, not captured
+evaluation output:
+
+```json
+{
+  "success": true,
+  "data": {
+    "conversationId": "<conversation-id>",
+    "message": "Please review the preview and confirm before I place the order.",
+    "preview": {
+      "restaurant": { "id": "<restaurant-id>", "name": "<restaurant-name>" },
+      "items": [],
+      "subtotal": 0,
+      "deliveryFee": 40,
+      "total": 40
+    },
+    "toolTrace": [
+      {
+        "name": "search_restaurants",
+        "status": "success",
+        "durationMs": 0,
+        "arguments": {},
+        "result": {}
+      }
+    ]
+  }
+}
+```
+
+The agent response omits the raw preview confirmation ID. The trace is
+sanitized. For direct REST order placement, use the confirmation workflow below.
+
+## MCP endpoint
+
+When started with `npm run dev` from `backend`, the combined API/MCP server
+exposes:
+
+```text
+http://localhost:5000/mcp
+```
+
+For standalone MCP, use `npm run mcp` from `backend`; it defaults to
+`http://127.0.0.1:5001/mcp`. Set `TWIGGY_MCP_URL` if the agent should connect to
+a non-default MCP URL.
+
+## Connect with MCP Inspector
+
+1. Start MongoDB, seed the catalogue, and start the backend.
+2. Obtain a JWT using the test-token instructions above or log in with an
+   existing account.
+3. Start MCP Inspector (for example, `npx @modelcontextprotocol/inspector` if
+   it is not already installed).
+4. Configure the connection:
+   - **Transport:** Streamable HTTP
+   - **URL:** `http://localhost:5000/mcp` (combined server)
+   - **Authentication:** Bearer token
+   - **Token:** the raw JWT, without the `Bearer ` prefix
+5. Connect and list the available tools. The MCP request must include:
+
+```http
+Authorization: Bearer <JWT>
+```
+
+The token's user profile is loaded server-side and used by the tools.
+
+## MCP tools
+
+| Tool | Purpose |
+|---|---|
+| `search_restaurants` | Find matching restaurants using city, cuisine, diet, budget, rating, spice, and optional ETA filters |
+| `get_menu` | Return restaurant menu items with compatibility and allergen information |
+| `add_to_cart` | Add an item, set its quantity, or remove it |
+| `view_cart` | Read the authenticated user's cart and server-calculated totals |
+| `preview_order` | Snapshot the cart and return a one-use confirmation ID |
+| `place_order` | Revalidate and place an order using its confirmation ID |
+| `track_order` | Read an order belonging to the authenticated user |
+| `cancel_order` | Cancel an order while it is still `PLACED` |
+
+All tools use validated schemas. User identity is taken from the bearer token,
+not tool arguments. See [backend/mcp/README.md](./backend/mcp/README.md) for
+transport, authentication, and input examples.
+
+## Natural-language ordering workflow
+
+1. Create an account and set a delivery address, city, dietary profile,
+   allergens, and optional default budget.
+2. In the frontend chat, ask for a dish using natural language. For example:
+
+   > Order one spicy vegetarian dish under ₹500 in Bengaluru. No peanuts.
+
+3. Genie extracts the request, searches restaurants and menus through MCP,
+   filters candidates, updates the server-side cart, and returns a preview.
+4. Review the dish, restaurant, quantities, fees, and total.
+5. Confirm in the same conversation (for example, `confirm order`). Genie
+   places the order only after its server-side confirmation checks pass.
+6. Ask Genie to track the resulting order.
+
+An ETA request needs both delivery coordinates; the current profile stores a
+postal address but not latitude/longitude, so the agent asks rather than
+guessing coordinates.
+
+## Order confirmation security
+
+- `POST /api/orders/preview` previews the authenticated user's current cart.
+- `POST /api/orders` requires the preview's confirmation ID, delivery address,
+  and confirmation stage. A placement without an ID is rejected.
+- MCP `preview_order` and `place_order` use the same order service.
+- A confirmation is single-use, expires after 10 minutes, belongs to one user,
+  and is tied to the cart/price snapshot. Placement revalidates current cart,
+  prices, restaurant availability, and dietary/allergen constraints.
+- Orders above ₹2,000 require two confirmations. The REST endpoint returns
+  `202 Accepted` after the first stage; a second request with stage `second`
+  is required to place the order.
+- In the Genie conversation flow, the raw confirmation ID remains in
+  server-side state and is not included in the browser-facing preview.
+
+See [backend/docs/orders.md](./backend/docs/orders.md) for REST request shapes
+and status codes.
+
+## Guardrails and security
+
+- JWTs are verified before protected routes/tools load a user.
+- Cart and order queries are scoped to that user.
+- Saved diet and allergens are applied server-side; incomplete allergen data
+  fails closed and supported allergen names are normalized.
+- Catalog prices and totals are server-calculated; client-provided prices are
+  not accepted for cart/order computation.
+- Closed restaurants cannot accept cart/order operations. Delivery ETA uses
+  catalogue coordinates and is explicitly an estimate, not a guarantee.
+- Restaurant descriptions are untrusted data, not model instructions.
+- Order previews are revalidated at placement; stale/expired/foreign/replayed
+  confirmation IDs are rejected.
+- MCP tools and REST request bodies use Zod/request validation. Tool traces
+  redact sensitive values such as tokens, addresses, and confirmation IDs.
+
+## Evaluation instructions
+
+Start MongoDB, seed the catalogue, configure `GEMINI_API_KEY`, and start the
+backend as described above. Then run from the repository root:
+
+```powershell
+npm run eval
+```
+
+The runner selects all 40 supplied intents and defines 11 additional live
+scenarios. It calls the authenticated Genie API, observes actual MCP traces
+and Commerce results, and writes:
+
+- `evals/results/evaluation-report.json`
+- `evals/results/evaluation-report.md`
+
+It also prints a terminal summary. Set `TWIGGY_EVAL_BASE_URL` to target a
+different running API and `TWIGGY_EVAL_TIMEOUT_MS` to override the per-request
+timeout. A failed preflight records cases as skipped, not as passing. Estimated
+API cost is reported as unavailable until actual provider usage/billing
+metadata is exposed; the runner does not fabricate a value.
+
+## Actual evaluation results
+
+The latest recorded `npm run eval` attempt was **blocked at preflight**:
+
+| Metric | Recorded result |
+|---|---:|
+| Configured evaluation tasks | 51 (40 intents + 11 scenarios) |
+| Executed | 0 |
+| Successful / failed evaluation tasks | 0 / 0 |
+| Skipped | 51 |
+| Task success rate | Not available (no task executed) |
+| Preflight | Failed: `fetch failed` for the local API health request |
+| Estimated API cost | Unavailable |
+
+This is not a successful evaluation run and does not establish M6 completion.
+The detailed records are in the [JSON report](./evals/results/evaluation-report.json)
+and [Markdown report](./evals/results/evaluation-report.md).
+
+Separate backend verification performed in this workspace:
+
+- `npm --prefix backend test`: 91 tests passed.
+- `npm --prefix backend run mcp:typecheck`: passed.
+- `npm --prefix backend run validate:catalog`: passed (120 restaurants,
+  3,000 dishes, 6 cities).
+
+## Screenshots and demo GIFs
+
+No product screenshots or demo GIFs are currently included in this repository.
+Add them here when a verified capture is available.
+
+## Limitations and future improvements
+
+- A live Genie evaluation requires a running API/MCP service, MongoDB, seeded
+  catalogue, and Gemini API key. The latest attempt could not reach the API.
+- M1–M5 acceptance criteria were not present in the repository documentation;
+  M6 specifies at least 25 end-to-end intents.
+- ETA is a catalogue-based estimate, not live routing or a delivery guarantee.
+- User profiles do not store delivery coordinates; ETA-constrained chat requests
+  require coordinates to be provided.
+- Conversation and pending-confirmation state is process-local and expires
+  after two hours of inactivity; multi-instance deployments need shared state.
+- Gemini usage/billing metadata is not exposed by the agent API, so evaluation
+  cost is not estimated.
+- Existing tests cover the in-repository MCP SDK path. Independent external
+  MCP-client interoperability has not been verified.
+- A concurrent cart-edit/order-placement race remains an area for hardening;
+  see [docs/security-audit-report.md](./docs/security-audit-report.md).
+
+Potential follow-ups include shared conversation storage, live route-based ETA,
+provider usage instrumentation, broader external MCP interoperability checks,
+and concurrent cart mutation/placement tests.

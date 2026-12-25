@@ -53,6 +53,43 @@ async function createCart(userId, quantity = 2) {
   })
 }
 
+async function createConfirmedOrder(deliveryAddress = '12 Garden Road, Delhi') {
+  const previewResponse = await request('/orders/preview', {
+    method: 'POST',
+    body: {},
+  })
+  const previewBody = await responseBody(previewResponse)
+  if (!previewResponse.ok) return { response: previewResponse, body: previewBody }
+
+  const firstResponse = await request('/orders', {
+    method: 'POST',
+    body: {
+      confirmationId: previewBody.data.confirmationId,
+      deliveryAddress,
+    },
+  })
+  const firstBody = await responseBody(firstResponse)
+  if (!firstBody.data?.confirmationRequired) {
+    return { response: firstResponse, body: firstBody, preview: previewBody.data }
+  }
+
+  const secondResponse = await request('/orders', {
+    method: 'POST',
+    body: {
+      confirmationId: previewBody.data.confirmationId,
+      confirmationStage: 'second',
+      deliveryAddress,
+    },
+  })
+  return {
+    response: secondResponse,
+    body: await responseBody(secondResponse),
+    firstResponse,
+    firstBody,
+    preview: previewBody.data,
+  }
+}
+
 async function waitForStatus(orderId, status, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -143,13 +180,17 @@ describe('authenticated order management API and status simulator', () => {
 
   it('creates server-priced snapshots and returns only the authenticated user’s orders', async () => {
     await createCart(owner._id)
-    const createdResponse = await request('/orders', {
+    const noPreviewResponse = await request('/orders', {
       method: 'POST',
       body: { deliveryAddress: '  44 New Street, Delhi  ' },
     })
-    const createdBody = await responseBody(createdResponse)
+    expect(noPreviewResponse.status).toBe(400)
+    expect(await Order.countDocuments({ user: owner._id, status: 'PLACED' })).toBe(0)
 
+    const { response: createdResponse, body: createdBody, preview } =
+      await createConfirmedOrder('  44 New Street, Delhi  ')
     expect(createdResponse.status).toBe(201)
+    expect(preview.total).toBe(280)
     expect(createdBody.data).toMatchObject({
       status: 'PLACED',
       deliveryAddress: '44 New Street, Delhi',
@@ -195,46 +236,76 @@ describe('authenticated order management API and status simulator', () => {
   it('rejects invalid addresses, empty carts, closed restaurants, and malformed IDs', async () => {
     const invalidAddress = await request('/orders', {
       method: 'POST',
-      body: { deliveryAddress: '   ' },
+      body: { confirmationId: 'x'.repeat(48), deliveryAddress: '   ' },
     })
     expect(invalidAddress.status).toBe(400)
 
-    const emptyCart = await request('/orders', {
+    const emptyCart = await request('/orders/preview', {
       method: 'POST',
-      body: { deliveryAddress: '12 Garden Road, Delhi' },
+      body: {},
     })
     expect(emptyCart.status).toBe(400)
 
     await createCart(owner._id)
+    const previewResponse = await request('/orders/preview', {
+      method: 'POST',
+      body: {},
+    })
+    const previewBody = await responseBody(previewResponse)
+    expect(previewResponse.status).toBe(200)
     await Restaurant.updateOne({ _id: restaurant._id }, { $set: { isOpen: false } })
     const closedRestaurantOrder = await request('/orders', {
       method: 'POST',
-      body: { deliveryAddress: '12 Garden Road, Delhi' },
+      body: {
+        confirmationId: previewBody.data.confirmationId,
+        deliveryAddress: '12 Garden Road, Delhi',
+      },
     })
     expect(closedRestaurantOrder.status).toBe(409)
     const malformedIdResponse = await request('/orders/not-an-object-id')
     expect(malformedIdResponse.status).toBe(400)
   })
 
-  it('blocks high-value orders on the one-step REST endpoint', async () => {
+  it('requires two REST confirmations for high-value orders', async () => {
     await Dish.updateOne({ _id: dish._id }, { $set: { price: 2100 } })
     await createCart(owner._id, 1)
-    const response = await request('/orders', {
+    const previewResponse = await request('/orders/preview', {
       method: 'POST',
-      body: { deliveryAddress: '12 Garden Road, Delhi' },
+      body: {},
     })
-    expect(response.status).toBe(409)
-    expect((await responseBody(response)).error.message).toContain('confirmed twice')
+    const preview = await responseBody(previewResponse)
+    expect(previewResponse.status).toBe(200)
+    expect(preview.data.total).toBe(2140)
+
+    const firstConfirmation = await request('/orders', {
+      method: 'POST',
+      body: {
+        confirmationId: preview.data.confirmationId,
+        deliveryAddress: '12 Garden Road, Delhi',
+      },
+    })
+    expect(firstConfirmation.status).toBe(202)
+    expect((await responseBody(firstConfirmation)).data).toMatchObject({
+      confirmationRequired: true,
+      total: 2140,
+    })
     expect(await Order.countDocuments({ user: owner._id, status: 'PLACED' })).toBe(0)
+
+    const secondConfirmation = await request('/orders', {
+      method: 'POST',
+      body: {
+        confirmationId: preview.data.confirmationId,
+        confirmationStage: 'second',
+        deliveryAddress: '12 Garden Road, Delhi',
+      },
+    })
+    expect(secondConfirmation.status).toBe(201)
+    expect(await Order.countDocuments({ user: owner._id, status: 'PLACED' })).toBe(1)
   })
 
   it('simulates every valid stage independently and never advances a cancelled order', async () => {
     await createCart(owner._id, 1)
-    const cancelledResponse = await request('/orders', {
-      method: 'POST',
-      body: { deliveryAddress: '12 Garden Road, Delhi' },
-    })
-    const cancelledBody = await responseBody(cancelledResponse)
+    const { body: cancelledBody } = await createConfirmedOrder()
     const cancelledOrder = cancelledBody.data
 
     const cancelResponse = await request(`/orders/${cancelledOrder.orderId}/cancel`, {
@@ -254,11 +325,7 @@ describe('authenticated order management API and status simulator', () => {
     )
     expect(foreignCancelResponse.status).toBe(404)
 
-    const progressingResponse = await request('/orders', {
-      method: 'POST',
-      body: { deliveryAddress: '12 Garden Road, Delhi' },
-    })
-    const progressingBody = await responseBody(progressingResponse)
+    const { body: progressingBody } = await createConfirmedOrder()
     const progressingOrder = progressingBody.data
 
     await waitForStatus(progressingOrder.orderId, 'ACCEPTED')
@@ -277,5 +344,5 @@ describe('authenticated order management API and status simulator', () => {
     const stillDelivered = await Order.findById(progressingOrder.orderId).lean()
     expect(stillCancelled.status).toBe('CANCELLED')
     expect(stillDelivered.status).toBe('DELIVERED')
-  })
+  }, 10000)
 })
