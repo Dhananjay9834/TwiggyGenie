@@ -11,7 +11,7 @@ function accessTokenCookieOptions() {
   return {
     httpOnly: true,
     secure: env.nodeEnv === 'production',
-    sameSite: 'lax',
+    sameSite: env.cookieSameSite,
     path: '/api',
     ...(maxAge === undefined ? {} : { maxAge }),
   };

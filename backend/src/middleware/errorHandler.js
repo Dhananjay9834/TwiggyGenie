@@ -18,7 +18,14 @@ function errorHandler(error, req, res, next) {
         : error.message;
 
   if (statusCode >= 500) {
-    console.error(error);
+    console.error('Twiggy Genie request failed', {
+      method: req.method,
+      path: req.originalUrl?.split('?')[0],
+      statusCode,
+      name: error.name,
+      message: error.message,
+      stack: process.env.NODE_ENV === 'production' ? undefined : error.stack,
+    });
   }
 
   return res.status(statusCode).json({

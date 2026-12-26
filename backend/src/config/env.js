@@ -8,7 +8,14 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
-  CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
+  CLIENT_ORIGIN: z.string().min(1, 'CLIENT_ORIGIN is required').default('http://localhost:5173'),
+  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  TWIGGY_MCP_URL: z.string().optional(),
+  MCP_HOST: z.string().optional(),
+  MCP_ALLOWED_HOSTS: z.string().optional(),
+  MCP_ALLOWED_ORIGINS: z.string().optional(),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_EXPIRES_IN: z
     .string()
@@ -19,7 +26,34 @@ const envSchema = z.object({
   ENABLE_EVAL_TOKEN: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
 });
 
-const result = envSchema.safeParse(process.env);
+const result = envSchema
+  .superRefine((data, context) => {
+    if (data.NODE_ENV === 'production') {
+      const origins = data.CLIENT_ORIGIN.split(',').map((origin) => origin.trim());
+      if (origins.some((origin) => origin === 'http://localhost:5173')) {
+        context.addIssue({
+          code: 'custom',
+          path: ['CLIENT_ORIGIN'],
+          message: 'localhost is not allowed in production',
+        });
+      }
+      if (data.COOKIE_SAME_SITE === 'none' && !origins.length) {
+        context.addIssue({
+          code: 'custom',
+          path: ['COOKIE_SAME_SITE'],
+          message: 'COOKIE_SAME_SITE=none requires an explicit cross-origin setup',
+        });
+      }
+      if (!data.MCP_ALLOWED_HOSTS?.trim()) {
+        context.addIssue({
+          code: 'custom',
+          path: ['MCP_ALLOWED_HOSTS'],
+          message: 'MCP_ALLOWED_HOSTS is required in production',
+        });
+      }
+    }
+  })
+  .safeParse(process.env);
 
 if (!result.success) {
   const issues = result.error.issues
@@ -33,6 +67,10 @@ module.exports = Object.freeze({
   port: result.data.PORT,
   mongoUri: result.data.MONGODB_URI,
   clientOrigins: result.data.CLIENT_ORIGIN.split(',').map((origin) => origin.trim()),
+  cookieSameSite: result.data.COOKIE_SAME_SITE,
+  geminiApiKey: result.data.GEMINI_API_KEY,
+  geminiModel: result.data.GEMINI_MODEL,
+  twiggyMcpUrl: result.data.TWIGGY_MCP_URL,
   jwtSecret: result.data.JWT_SECRET,
   jwtExpiresIn: result.data.JWT_EXPIRES_IN,
   bcryptRounds: result.data.BCRYPT_ROUNDS,

@@ -498,6 +498,172 @@ Separate backend verification performed in this workspace:
 - `npm --prefix backend run validate:catalog`: passed (120 restaurants,
   3,000 dishes, 6 cities).
 
+## Production deployment
+
+Production deployment has not completed: Azure resources require an Azure
+subscription, and MongoDB Atlas, public URLs, and MCP Inspector tests must be
+performed against a live deployment. Do not treat a successful local build as
+deployment verification.
+
+### 1. Configure MongoDB Atlas
+
+1. Create an Atlas project and database cluster.
+2. Create a database user with the minimum required read/write role for the
+   application database.
+3. Add only the deployment platform's outbound IP addresses to the Atlas
+   network access allowlist. If the platform cannot provide a stable IP, use
+   its documented private connectivity or temporarily controlled network
+   approach; do not use unrestricted `0.0.0.0/0` access.
+4. Obtain the Atlas connection string and set it as `MONGODB_URI`.
+5. Seed the catalogue once after the backend is deployed:
+
+```powershell
+Set-Location backend
+npm run validate:catalog
+npm run seed
+```
+
+Never place the Atlas URI or password in source, screenshots, logs, or README
+examples.
+
+### 2. Configure secrets
+
+Store values in the platform's secret configuration surface or Azure Key Vault.
+Do not commit a `.env` file.
+
+| Variable | Production requirement |
+|---|---|
+| `NODE_ENV` | `production` |
+| `PORT` | Platform-provided port; the container listens on `8080` |
+| `MONGODB_URI` | Atlas connection string with least-privilege database user |
+| `CLIENT_ORIGIN` | Public frontend HTTPS origin, comma-separated if multiple |
+| `COOKIE_SAME_SITE` | `lax` for same-site origins; `none` for cross-site HTTPS origins |
+| `JWT_SECRET` | Random secret of at least 32 characters; keep it unchanged across restarts |
+| `JWT_EXPIRES_IN` | Positive lifetime such as `1h` |
+| `GEMINI_API_KEY` | Gemini key stored only in backend secrets |
+| `GEMINI_MODEL` | Optional model override |
+| `TWIGGY_MCP_URL` | Public or internal combined MCP URL, normally `https://<backend>/mcp` |
+| `MCP_ALLOWED_HOSTS` | Backend public hostname, without scheme |
+| `MCP_ALLOWED_ORIGINS` | Frontend public HTTPS origin, comma-separated if needed |
+| `ORDER_STATUS_DELAY_MS` | Positive status transition delay |
+
+Generate a JWT secret locally without printing or committing it:
+
+```powershell
+node -p "require('node:crypto').randomBytes(48).toString('base64url')"
+```
+
+Set `ENABLE_EVAL_TOKEN=false` for normal production traffic. Gemini and all
+database credentials remain server-side.
+
+### 3. Deploy the backend
+
+The repository includes a Linux container definition at [Dockerfile](./Dockerfile).
+Build it from the repository root.
+
+```powershell
+docker build -t twiggy-genie-backend .
+```
+
+Run it only for a local container test, supplying secrets through the runtime:
+
+```powershell
+docker run --rm -p 8080:8080 `
+  -e NODE_ENV=production `
+  -e PORT=8080 `
+  -e MONGODB_URI="<Atlas URI>" `
+  -e CLIENT_ORIGIN="https://<frontend-host>" `
+  -e COOKIE_SAME_SITE=lax `
+  -e JWT_SECRET="<generated secret>" `
+  -e GEMINI_API_KEY="<Gemini key>" `
+  -e MCP_ALLOWED_HOSTS="<backend-host>" `
+  -e MCP_ALLOWED_ORIGINS="https://<frontend-host>" `
+  twiggy-genie-backend
+```
+
+For Azure App Service code/container deployment, configure one instance
+initially. The conversation and pending-confirmation state is process-local,
+and order-status timers resume from MongoDB only in the active process.
+Horizontal scaling or restart durability requires shared state before scaling
+out.
+
+Health endpoints:
+
+```text
+GET /api/health/live  -> process liveness
+GET /api/health       -> database readiness; production returns 503 when MongoDB is unavailable
+GET /mcp              -> MCP discovery/transport endpoint (GET is not a tool stream)
+```
+
+Configure the platform readiness probe on `/api/health`, liveness probe on
+`/api/health/live`, HTTPS-only ingress, and automatic restart on failed health.
+The backend must be the only origin allowed to expose the MCP endpoint publicly.
+
+### 4. Deploy the frontend
+
+Set `VITE_API_BASE_URL=https://<backend-host>/api` before building:
+
+```powershell
+Set-Location frontend
+npm ci
+npm run build
+```
+
+Publish `frontend/dist` to Azure Static Web Apps or equivalent static hosting.
+The checked-in `staticwebapp.config.json` supplies SPA navigation fallback and
+basic security headers.
+
+After deployment, set `CLIENT_ORIGIN`, `MCP_ALLOWED_HOSTS`, and
+`MCP_ALLOWED_ORIGINS` to the exact HTTPS origins. Do not use wildcard CORS.
+For cross-site frontend/backend origins, use `COOKIE_SAME_SITE=none`; both
+domains must be HTTPS.
+
+### 5. Verify the deployed service
+
+Replace placeholders without saving secrets in shell history or files:
+
+```powershell
+Invoke-RestMethod "https://<backend-host>/api/health/live"
+Invoke-RestMethod "https://<backend-host>/api/health"
+Invoke-RestMethod "https://<frontend-host>/"
+```
+
+Required checks:
+
+- Frontend loads and calls the deployed backend.
+- Signup, login, profile update, and logout work.
+- Menu, cart, and order preview work.
+- An order placed in the frontend advances from `PLACED` to `ACCEPTED`,
+  `PREPARING`, `OUT_FOR_DELIVERY`, and `DELIVERED` on the configured
+  `ORDER_STATUS_DELAY_MS`.
+- Gemini chat works only if `GEMINI_API_KEY` is configured.
+- 500/503 responses appear with the generic client message and structured server
+  logs; logs must not print bearer tokens or secrets.
+
+### 6. Verify MCP with MCP Inspector
+
+1. Obtain a real account JWT from the deployed login endpoint, or temporarily
+   set `ENABLE_EVAL_TOKEN=true` only for controlled verification.
+2. Start MCP Inspector.
+3. Set transport to **Streamable HTTP**.
+4. Set URL to `https://<backend-host>/mcp`.
+5. Set authentication to **Bearer** and enter only the raw JWT.
+6. Connect, list tools, then call `view_cart` or `search_restaurants`.
+
+Verification must confirm:
+
+- Missing bearer token returns an authentication error.
+- Invalid or expired bearer token returns an authentication error.
+- A valid bearer token lists tools and resolves the correct server-side user.
+- Tool calls cannot spoof another user.
+- The public HTTPS endpoint works in addition to the local combined process.
+
+Do not paste JWTs into repository files or deployment documentation.
+
+Deployment is complete only after the public frontend, backend health/readiness,
+database, order simulator, Gemini chat, and authenticated MCP endpoint have
+all been tested live.
+
 ## Screenshots and demo GIFs
 
 No product screenshots or demo GIFs are currently included in this repository.
